@@ -3,9 +3,13 @@ import { signal, reactiveSignal, type ReadonlySignal } from 'signalium';
 import { hideKeyboardCommand } from './commands';
 
 const FALLBACK_HEIGHT = 270;
-// -v2: earlier versions persisted willShow target heights, which can overshoot
-// the settled IME inset (observed on Gboard); stored v1 values may be poisoned.
-const STORAGE_KEY = 'virtual-keyboard:keyboard-height-v2';
+// An IME window this short is a toolbar shown instead of a keyboard (a stylus
+// or handwriting toolbar, a suggestion strip), not a keyboard to reserve.
+const MIN_KEYBOARD_HEIGHT = 60;
+const MIN_RESERVED_HEIGHT = 200;
+const MIN_SPACE_ABOVE_RESERVED = 170;
+// -v3: v2 kept one height for both orientations, with no floor.
+const STORAGE_KEY = 'virtual-keyboard:keyboard-height-v3';
 
 export interface KeyboardWillShowEvent {
   /** Target keyboard height in CSS px. */
@@ -17,9 +21,28 @@ export interface KeyboardWillHideEvent {
   durationMs: number;
 }
 
+type Orientation = 'portrait' | 'landscape';
+
+function orientationOf(width: number, height: number): Orientation {
+  return width > height ? 'landscape' : 'portrait';
+}
+
+function currentOrientation(): Orientation {
+  return orientationOf(window.innerWidth, window.innerHeight);
+}
+
+function storageKey(orientation: Orientation): string {
+  return `${STORAGE_KEY}-${orientation}`;
+}
+
+function storedHeight(orientation: Orientation): number {
+  return Number(localStorage.getItem(storageKey(orientation))) || 0;
+}
+
 const height = signal(0);
 const open = signal(false);
-const settledHeight = signal(0);
+const settledHeights = signal<Record<Orientation, number>>({ portrait: 0, landscape: 0 });
+const viewport = signal({ width: 0, height: 0 });
 let tracking = false;
 let band: HTMLElement | null = null;
 let bandFloor = 0;
@@ -94,14 +117,28 @@ function ensureKeyboardBand() {
   band.style.height = `${bandHeight()}px`;
 }
 
-/** Adopt a settled keyboard height as the reserved height. Only settled
- * heights (didShow/change) qualify — the willShow target can overshoot where
- * the IME actually settles. The latest settled value wins, not a running
- * maximum: one over-reported settle would otherwise stick forever. */
+/** Adopt a settled keyboard height as the reserved height of the current
+ * orientation. Only settled heights (didShow/change) qualify — the willShow
+ * target can overshoot where the IME actually settles. The latest settled
+ * value wins, not a running maximum: one over-reported settle would otherwise
+ * stick forever. */
 function adoptHeight(candidate: number) {
-  if (candidate <= 0 || candidate === settledHeight.value) return;
-  settledHeight.value = candidate;
-  localStorage.setItem(STORAGE_KEY, String(candidate));
+  if (candidate <= MIN_KEYBOARD_HEIGHT) return;
+  const orientation = currentOrientation();
+  if (candidate === settledHeights.value[orientation]) return;
+  settledHeights.value = { ...settledHeights.value, [orientation]: candidate };
+  localStorage.setItem(storageKey(orientation), String(candidate));
+}
+
+/** The keyboard height remembered for the viewport's orientation, clamped so a
+ * below-keyboard surface is always usable and leaves room above it. */
+function reservedHeight(): number {
+  const { width, height } = viewport.value;
+  const settled = settledHeights.value[orientationOf(width, height)] || FALLBACK_HEIGHT;
+  return Math.min(
+    Math.max(settled, MIN_RESERVED_HEIGHT),
+    height - MIN_SPACE_ABOVE_RESERVED,
+  );
 }
 
 /** Notify layout of a settled height (didShow/change). Synchronous — the
@@ -169,7 +206,7 @@ function listen<T>(event: string, handler: (payload: T) => void) {
  * settled height, trust the settled one; a clearly different target (another
  * IME, orientation change) wins. */
 function reconcileTarget(target: number): number {
-  const settled = settledHeight.value;
+  const settled = settledHeights.value[currentOrientation()];
   if (settled > 0 && Math.abs(target - settled) < 60) return settled;
   return target;
 }
@@ -180,8 +217,11 @@ export function trackKeyboardHeight() {
   if (tracking || typeof window === 'undefined') return;
   tracking = true;
   ensureKeyboardBand();
-  const stored = Number(localStorage.getItem(STORAGE_KEY));
-  if (stored > 0) settledHeight.value = stored;
+  settledHeights.value = {
+    portrait: storedHeight('portrait'),
+    landscape: storedHeight('landscape'),
+  };
+  trackViewport();
   listen<KeyboardWillShowEvent>('willShow', event => {
     cancelQueuedSettled();
     const reconciled = { ...event, height: reconcileTarget(event.height) };
@@ -202,6 +242,14 @@ export function trackKeyboardHeight() {
     setState(event.height, event.height > 0);
     queueSettled(event.height);
   });
+}
+
+function trackViewport() {
+  const measure = () => {
+    viewport.value = { width: window.innerWidth, height: window.innerHeight };
+  };
+  measure();
+  window.addEventListener('resize', measure);
 }
 
 /** Whether `el` is a text-entry element — one whose focus summons the
@@ -282,13 +330,13 @@ export function onKeyboardWillHide(
 export const keyboard: {
   height: ReadonlySignal<number>;
   isOpen: ReadonlySignal<boolean>;
-  /** The full keyboard height (largest seen, persisted), or a fallback before
-   * any keyboard has been shown. */
+  /** The full keyboard height last settled in the current orientation
+   * (persisted), or a fallback before any keyboard has been shown in it. */
   reservedHeight: ReadonlySignal<number>;
 } = {
   height,
   isOpen: open,
-  reservedHeight: reactiveSignal(() => settledHeight.value || FALLBACK_HEIGHT),
+  reservedHeight: reactiveSignal(reservedHeight),
 };
 
 // Start tracking automatically on import — no app call needed. Idempotent and

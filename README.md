@@ -78,7 +78,7 @@ trackKeyboardHeight();
 
 keyboard.height.value;         // CSS px, settles at animation endpoints
 keyboard.isOpen.value;
-keyboard.reservedHeight.value; // largest height seen, persisted; fallback before first open
+keyboard.reservedHeight.value; // last full keyboard height in this orientation, persisted
 
 await hideKeyboard();          // retract via the OS
 await showKeyboard();          // summon for the currently focused input (Android)
