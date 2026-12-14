@@ -47,32 +47,6 @@ Denies the hide command without any pre-configured scope.
 <tr>
 <td>
 
-`virtual-keyboard:allow-ping`
-
-</td>
-<td>
-
-Enables the ping command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`virtual-keyboard:deny-ping`
-
-</td>
-<td>
-
-Denies the ping command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `virtual-keyboard:allow-registerListener`
 
 </td>

@@ -1,8 +1,10 @@
 [package]
 name = "tauri-plugin-virtual-keyboard"
 version = "0.1.0"
-authors = [ "You" ]
-description = ""
+authors = ["Dash Chat"]
+description = "Integrates the mobile soft keyboard with a Tauri webview that keeps its full size under it"
+license = "MIT"
+repository = "https://github.com/dash-chat/tauri-plugin-virtual-keyboard"
 edition = "2021"
 rust-version = "1.77.2"
 exclude = ["/examples", "/dist-js", "/guest-js", "/node_modules"]
